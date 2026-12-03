@@ -3,7 +3,16 @@ name: Daily Data Update
 on:
   schedule:
     - cron: "0 6 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Refetch from this date (YYYY-MM-DD) instead of the last day with data"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   incremental-update:
@@ -24,19 +33,51 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          START_OVERRIDE: ${{ inputs.start_date }}
         run: |
-          LAST_END=$(npx wrangler r2 object get antipodal-data/summary.json --remote --pipe 2>/dev/null \
-            | node -e "process.stdin.on('data',d=>{try{console.log(JSON.parse(d).endDate)}catch{}})" \
-            || echo "")
-          if [ -z "$LAST_END" ]; then
-            FETCH_START=$(date -u -d '10 days ago' +%F)
-          else
+          SUMMARY=$(npx wrangler r2 object get antipodal-data/summary.json --remote --pipe 2>/dev/null || echo "{}")
+          field() { node -e "try{console.log(JSON.parse(process.argv[1])[process.argv[2]]??'')}catch{}" "$SUMMARY" "$1"; }
+          LAST_END=$(field endDate)
+          EXISTING_START=$(field startDate)
+          if [ -n "$START_OVERRIDE" ]; then
+            FETCH_START=$(date -u -d "$START_OVERRIDE" +%F)
+          elif [ -n "$LAST_END" ]; then
             FETCH_START=$(date -u -d "$LAST_END - 5 days" +%F)
+          else
+            FETCH_START=$(date -u -d '10 days ago' +%F)
           fi
           FETCH_END=$(date -u +%F)
-          echo "start=$FETCH_START" >> $GITHUB_OUTPUT
-          echo "end=$FETCH_END" >> $GITHUB_OUTPUT
-          echo "Last endDate: ${LAST_END:-none}. Fetching $FETCH_START to $FETCH_END"
+          {
+            echo "start=$FETCH_START"
+            echo "end=$FETCH_END"
+            echo "last_end=$LAST_END"
+            echo "existing_start=${EXISTING_START:-1940-01-01}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Last day with data: ${LAST_END:-none}. Fetching $FETCH_START to $FETCH_END"
+
+      - name: Download existing monthly files from R2
+        working-directory: packages/data-pipeline
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FETCH_START: ${{ steps.dates.outputs.start }}
+          FETCH_END: ${{ steps.dates.outputs.end }}
+        run: |
+          mkdir -p output/months
+          MONTH="${FETCH_START:0:7}"
+          while [[ ! "$MONTH" > "${FETCH_END:0:7}" ]]; do
+            FILE="output/months/$MONTH.json"
+            if npx wrangler r2 object get "antipodal-data/months/$MONTH.json" --remote --file "$FILE" > wrangler.log 2>&1; then
+              echo "Downloaded $MONTH"
+            elif grep -q "The specified key does not exist" wrangler.log; then
+              rm -f "$FILE"
+              echo "No existing file for $MONTH"
+            else
+              cat wrangler.log
+              exit 1
+            fi
+            MONTH=$(date -u -d "$MONTH-01 + 1 month" +%Y-%m)
+          done
 
       - name: Pull Open-Meteo image
         # Pinned to a known-good digest. The :latest tag is rebuilt upstream
@@ -90,17 +131,20 @@ jobs:
             --range ${{ steps.dates.outputs.start }} ${{ steps.dates.outputs.end }}
 
       - name: Write summary.json
-        run: |
-          EXISTING_START=$(npx wrangler r2 object get antipodal-data/summary.json --remote --pipe 2>/dev/null \
-            | node -e "process.stdin.on('data',d=>{try{console.log(JSON.parse(d).startDate)}catch{}})" \
-            || echo "1940-01-01")
-          [ -z "$EXISTING_START" ] && EXISTING_START="1940-01-01"
-          cat > packages/data-pipeline/output/summary.json << EOF
-          {"gridPoints":500,"startDate":"$EXISTING_START","endDate":"${{ steps.dates.outputs.end }}","monthCount":0}
-          EOF
+        working-directory: packages/data-pipeline
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LAST_END: ${{ steps.dates.outputs.last_end }}
+          EXISTING_START: ${{ steps.dates.outputs.existing_start }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { lastDataDate } = JSON.parse(fs.readFileSync("output/summary.json", "utf-8"));
+            const endDate = [process.env.LAST_END, lastDataDate].filter(Boolean).sort().pop();
+            if (!endDate) throw new Error("No day with data in R2 or in this run");
+            const summary = { gridPoints: 500, startDate: process.env.EXISTING_START, endDate, monthCount: 0 };
+            fs.writeFileSync("output/summary.json", JSON.stringify(summary));
+            console.log(summary);
+          '
 
       - name: Upload monthly files to R2
         working-directory: packages/data-pipeline
@@ -120,6 +164,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler r2 object put antipodal-data/summary.json --file output/summary.json --remote
+
+      - name: Keep the schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-data.yml/enable"
 
       - name: Cleanup
         if: always()

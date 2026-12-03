@@ -8,6 +8,7 @@
     "pipeline:resume": "tsx src/index.ts --resume",
     "pipeline:local": "tsx src/index.ts --base-url http://localhost:8080",
     "mock": "tsx src/mock.ts",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
   }
 }

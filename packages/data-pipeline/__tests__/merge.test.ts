@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { lastDateWithData, mergeMonth } from "../src/merge.js";
+import { hasData, lastDateWithData, mergeMonth } from "../src/merge.js";
 import type { DayEntry, MonthlyData } from "../src/transform.js";
 import { writeMonthlyFiles } from "../src/upload.js";
 
@@ -14,6 +14,17 @@ const empty = (): DayEntry[] => [
 	{ t1: null, p1: null, t2: null, p2: null },
 	{ t1: null, p1: null, t2: null, p2: null },
 ];
+
+describe("hasData", () => {
+	it("is true when a grid point has a temperature or a pressure", () => {
+		expect(hasData([{ t1: 1, p1: null, t2: null, p2: null }])).toBe(true);
+		expect(hasData([{ t1: null, p1: 1, t2: null, p2: null }])).toBe(true);
+	});
+
+	it("ignores antipode values, matching the range endpoint", () => {
+		expect(hasData([{ t1: null, p1: null, t2: 1, p2: 1 }])).toBe(false);
+	});
+});
 
 describe("mergeMonth", () => {
 	it("keeps days the incoming window does not cover", () => {

@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+
 export interface IncrementalSummaryInput {
 	gridPoints: number;
 	previousStart: string | null;
@@ -26,4 +28,20 @@ export function incrementalSummary(input: IncrementalSummaryInput): Summary {
 			? input.previousStart
 			: input.fetchStart;
 	return { gridPoints: input.gridPoints, startDate, endDate, monthCount: 0 };
+}
+
+export async function finalizeSummaryFile(
+	path: string,
+	env: { PREVIOUS_START?: string; PREVIOUS_END?: string },
+): Promise<Summary> {
+	const run = JSON.parse(await readFile(path, "utf-8"));
+	const summary = incrementalSummary({
+		gridPoints: run.gridPoints,
+		previousStart: env.PREVIOUS_START || null,
+		previousEnd: env.PREVIOUS_END || null,
+		fetchStart: run.startDate,
+		lastDataDate: run.lastDataDate,
+	});
+	await writeFile(path, JSON.stringify(summary));
+	return summary;
 }

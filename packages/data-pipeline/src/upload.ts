@@ -42,13 +42,16 @@ export async function writeGrid(grid: GridPoint[]): Promise<void> {
 	console.log(`Wrote grid.json (${grid.length} points)`);
 }
 
-export async function writeSummary(options: {
-	gridPoints: number;
-	startDate: string;
-	endDate: string;
-	lastDataDate: string | null;
-	monthCount: number;
-}): Promise<void> {
+export async function writeSummary(
+	options: {
+		gridPoints: number;
+		startDate: string;
+		endDate: string;
+		lastDataDate: string | null;
+		monthCount: number;
+	},
+	outputDir: string = OUTPUT_DIR,
+): Promise<void> {
 	const summary = {
 		gridPoints: options.gridPoints,
 		startDate: options.startDate,
@@ -57,7 +60,7 @@ export async function writeSummary(options: {
 		monthCount: options.monthCount,
 		generatedAt: new Date().toISOString(),
 	};
-	await writeFile(join(OUTPUT_DIR, "summary.json"), JSON.stringify(summary, null, 2));
+	await writeFile(join(outputDir, "summary.json"), JSON.stringify(summary, null, 2));
 }
 
 export async function logOutputStats(): Promise<void> {

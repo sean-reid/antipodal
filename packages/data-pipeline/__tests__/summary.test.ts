@@ -1,5 +1,9 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { incrementalSummary } from "../src/summary.js";
+import { finalizeSummaryFile, incrementalSummary } from "../src/summary.js";
+import { writeSummary } from "../src/upload.js";
 
 const base = {
 	gridPoints: 500,
@@ -44,5 +48,43 @@ describe("incrementalSummary", () => {
 
 	it("fails when there is no data at all", () => {
 		expect(() => incrementalSummary({ ...base, previousEnd: null, lastDataDate: null })).toThrow();
+	});
+});
+
+describe("finalizeSummaryFile", () => {
+	const run = {
+		gridPoints: 500,
+		startDate: "2026-11-22",
+		endDate: "2026-12-03",
+		lastDataDate: "2026-11-28",
+		monthCount: 2,
+	};
+
+	it("rewrites the summary the pipeline wrote using the previous range", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "summary-"));
+		await writeSummary(run, dir);
+		const path = join(dir, "summary.json");
+
+		await finalizeSummaryFile(path, { PREVIOUS_START: "1940-01-01", PREVIOUS_END: "2026-11-27" });
+
+		expect(JSON.parse(await readFile(path, "utf-8"))).toEqual({
+			gridPoints: 500,
+			startDate: "1940-01-01",
+			endDate: "2026-11-28",
+			monthCount: 0,
+		});
+	});
+
+	it("works from the run alone when there is no previous summary", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "summary-"));
+		await writeSummary(run, dir);
+		const path = join(dir, "summary.json");
+
+		await finalizeSummaryFile(path, { PREVIOUS_START: "", PREVIOUS_END: "" });
+
+		expect(JSON.parse(await readFile(path, "utf-8"))).toMatchObject({
+			startDate: "2026-11-22",
+			endDate: "2026-11-28",
+		});
 	});
 });

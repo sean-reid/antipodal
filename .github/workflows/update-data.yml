@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       start_date:
-        description: "Refetch from this date (YYYY-MM-DD) instead of the last day with data"
+        description: "Refetch from this date (YYYY-MM-DD) when it is earlier than the usual window"
         required: false
         type: string
 
@@ -35,23 +35,32 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           START_OVERRIDE: ${{ inputs.start_date }}
         run: |
-          SUMMARY=$(npx wrangler r2 object get antipodal-data/summary.json --remote --pipe 2>/dev/null || echo "{}")
+          if SUMMARY=$(npx wrangler r2 object get antipodal-data/summary.json --remote --pipe 2> wrangler.log); then
+            :
+          elif echo "$SUMMARY" | cat - wrangler.log | grep -q "The specified key does not exist"; then
+            SUMMARY="{}"
+          else
+            echo "$SUMMARY" | cat - wrangler.log
+            exit 1
+          fi
           field() { node -e "try{console.log(JSON.parse(process.argv[1])[process.argv[2]]??'')}catch{}" "$SUMMARY" "$1"; }
           LAST_END=$(field endDate)
           EXISTING_START=$(field startDate)
-          if [ -n "$START_OVERRIDE" ]; then
-            FETCH_START=$(date -u -d "$START_OVERRIDE" +%F)
-          elif [ -n "$LAST_END" ]; then
+          if [ -n "$LAST_END" ]; then
             FETCH_START=$(date -u -d "$LAST_END - 5 days" +%F)
           else
             FETCH_START=$(date -u -d '10 days ago' +%F)
+          fi
+          if [ -n "$START_OVERRIDE" ]; then
+            OVERRIDE=$(date -u -d "$START_OVERRIDE" +%F)
+            if [[ "$OVERRIDE" < "$FETCH_START" ]]; then FETCH_START="$OVERRIDE"; fi
           fi
           FETCH_END=$(date -u +%F)
           {
             echo "start=$FETCH_START"
             echo "end=$FETCH_END"
             echo "last_end=$LAST_END"
-            echo "existing_start=${EXISTING_START:-1940-01-01}"
+            echo "existing_start=$EXISTING_START"
           } >> "$GITHUB_OUTPUT"
           echo "Last day with data: ${LAST_END:-none}. Fetching $FETCH_START to $FETCH_END"
 
@@ -133,18 +142,9 @@ jobs:
       - name: Write summary.json
         working-directory: packages/data-pipeline
         env:
-          LAST_END: ${{ steps.dates.outputs.last_end }}
-          EXISTING_START: ${{ steps.dates.outputs.existing_start }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const { lastDataDate } = JSON.parse(fs.readFileSync("output/summary.json", "utf-8"));
-            const endDate = [process.env.LAST_END, lastDataDate].filter(Boolean).sort().pop();
-            if (!endDate) throw new Error("No day with data in R2 or in this run");
-            const summary = { gridPoints: 500, startDate: process.env.EXISTING_START, endDate, monthCount: 0 };
-            fs.writeFileSync("output/summary.json", JSON.stringify(summary));
-            console.log(summary);
-          '
+          PREVIOUS_END: ${{ steps.dates.outputs.last_end }}
+          PREVIOUS_START: ${{ steps.dates.outputs.existing_start }}
+        run: pnpm finalize-summary
 
       - name: Upload monthly files to R2
         working-directory: packages/data-pipeline
@@ -166,6 +166,7 @@ jobs:
         run: npx wrangler r2 object put antipodal-data/summary.json --file output/summary.json --remote
 
       - name: Keep the schedule enabled
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-data.yml/enable"

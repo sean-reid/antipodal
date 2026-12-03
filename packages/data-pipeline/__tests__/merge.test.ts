@@ -100,4 +100,16 @@ describe("writeMonthlyFiles", () => {
 		expect(july.days["2026-07-30"]).toEqual(filled(30));
 		expect(result).toEqual({ count: 2, lastDataDate: "2026-08-01" });
 	});
+
+	it("reports no last day when every written month is empty", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "months-"));
+
+		const result = await writeMonthlyFiles(
+			new Map<string, MonthlyData>([["2026-12", { days: { "2026-12-01": empty() } }]]),
+			2,
+			dir,
+		);
+
+		expect(result).toEqual({ count: 1, lastDataDate: null });
+	});
 });

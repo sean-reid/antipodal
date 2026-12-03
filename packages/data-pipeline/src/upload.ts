@@ -1,5 +1,6 @@
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { lastDateWithData, mergeMonth } from "./merge.js";
 import type { GridPoint, MonthlyData } from "./transform.js";
 
 const OUTPUT_DIR = join(process.cwd(), "output");
@@ -9,13 +10,31 @@ export async function ensureOutputDirs(): Promise<void> {
 	await mkdir(MONTHS_DIR, { recursive: true });
 }
 
-export async function writeMonthlyFiles(monthlyData: Map<string, MonthlyData>): Promise<number> {
+async function readMonth(path: string): Promise<MonthlyData | null> {
+	try {
+		return JSON.parse(await readFile(path, "utf-8")) as MonthlyData;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw err;
+	}
+}
+
+export async function writeMonthlyFiles(
+	monthlyData: Map<string, MonthlyData>,
+	gridSize: number,
+	monthsDir: string = MONTHS_DIR,
+): Promise<{ count: number; lastDataDate: string | null }> {
 	let count = 0;
+	let lastDataDate: string | null = null;
 	for (const [monthKey, data] of monthlyData) {
-		await writeFile(join(MONTHS_DIR, `${monthKey}.json`), JSON.stringify(data));
+		const path = join(monthsDir, `${monthKey}.json`);
+		const merged = mergeMonth(await readMonth(path), data, gridSize);
+		await writeFile(path, JSON.stringify(merged));
+		const last = lastDateWithData(merged);
+		if (last && (!lastDataDate || last > lastDataDate)) lastDataDate = last;
 		count++;
 	}
-	return count;
+	return { count, lastDataDate };
 }
 
 export async function writeGrid(grid: GridPoint[]): Promise<void> {
@@ -23,20 +42,25 @@ export async function writeGrid(grid: GridPoint[]): Promise<void> {
 	console.log(`Wrote grid.json (${grid.length} points)`);
 }
 
-export async function writeSummary(options: {
-	gridPoints: number;
-	startDate: string;
-	endDate: string;
-	monthCount: number;
-}): Promise<void> {
+export async function writeSummary(
+	options: {
+		gridPoints: number;
+		startDate: string;
+		endDate: string;
+		lastDataDate: string | null;
+		monthCount: number;
+	},
+	outputDir: string = OUTPUT_DIR,
+): Promise<void> {
 	const summary = {
 		gridPoints: options.gridPoints,
 		startDate: options.startDate,
 		endDate: options.endDate,
+		lastDataDate: options.lastDataDate,
 		monthCount: options.monthCount,
 		generatedAt: new Date().toISOString(),
 	};
-	await writeFile(join(OUTPUT_DIR, "summary.json"), JSON.stringify(summary, null, 2));
+	await writeFile(join(outputDir, "summary.json"), JSON.stringify(summary, null, 2));
 }
 
 export async function logOutputStats(): Promise<void> {

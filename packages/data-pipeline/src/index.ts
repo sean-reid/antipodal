@@ -61,11 +61,20 @@ async function main() {
 
 	const chunks = buildChunks(startDate, endDate);
 	let totalMonths = 0;
+	let lastDataDate: string | null = null;
+
+	const recordWrite = (written: { count: number; lastDataDate: string | null }) => {
+		totalMonths += written.count;
+		if (written.lastDataDate && (!lastDataDate || written.lastDataDate > lastDataDate)) {
+			lastDataDate = written.lastDataDate;
+		}
+		console.log(`Wrote ${written.count} monthly files (${totalMonths} total)`);
+	};
 
 	console.log(`Fetching weather for ${allLocations.length} locations (${startDate} to ${endDate})`);
 	console.log(`Processing in ${chunks.length} chunks of ${YEARS_PER_CHUNK} years\n`);
 
-	let pendingWrite: Promise<number> | null = null;
+	let pendingWrite: ReturnType<typeof writeMonthlyFiles> | null = null;
 
 	for (let i = 0; i < chunks.length; i++) {
 		const [chunkStart, chunkEnd] = chunks[i];
@@ -79,26 +88,19 @@ async function main() {
 			skipHealthCheck: i > 0,
 		});
 
-		if (pendingWrite) {
-			const written = await pendingWrite;
-			totalMonths += written;
-			console.log(`Wrote ${written} monthly files (${totalMonths} total)`);
-		}
+		if (pendingWrite) recordWrite(await pendingWrite);
 
 		const monthlyData = transformToMonthlyFiles(grid, rawData);
-		pendingWrite = writeMonthlyFiles(monthlyData);
+		pendingWrite = writeMonthlyFiles(monthlyData, grid.length);
 	}
 
-	if (pendingWrite) {
-		const written = await pendingWrite;
-		totalMonths += written;
-		console.log(`Wrote ${written} monthly files (${totalMonths} total)`);
-	}
+	if (pendingWrite) recordWrite(await pendingWrite);
 
 	await writeSummary({
 		gridPoints: grid.length,
 		startDate,
 		endDate,
+		lastDataDate,
 		monthCount: totalMonths,
 	});
 

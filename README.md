@@ -18,7 +18,7 @@ Monorepo with pnpm + Turborepo:
 - **`apps/web`** -- React SPA with react-globe.gl, deployed on Cloudflare Pages
 - **`apps/api`** -- Cloudflare Worker serving pre-computed weather data from R2
 - **`packages/geo`** -- Geodesy math (antipodal computation, haversine, Fibonacci sphere grid, IDW interpolation)
-- **`packages/data-pipeline`** -- One-time ingestion script that fetches from Open-Meteo and populates R2
+- **`packages/data-pipeline`** -- Ingestion script that fetches from Open-Meteo and populates R2
 
 ## Development
 
